@@ -1,0 +1,54 @@
+# Keeps fresh copies of the JMdict and KANJIDIC2 files in the "edrdg" branch.
+# Apps download them from there when www.edrdg.org is slow or out of reach.
+name: Update EDRDG files
+
+on:
+  schedule:
+    - cron: '17 4 1 * *' # monthly
+  workflow_dispatch:
+  push: # a change to this file is tried out at once
+    branches: [main]
+    paths: [.github/workflows/edrdg-files.yml]
+
+permissions:
+  contents: write
+
+concurrency: edrdg-files
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Download and check
+        run: |
+          mkdir files && cd files
+          get() { curl --fail --location --retry 5 --retry-all-errors --output "$1" "$2"; }
+          get JMdict.gz https://www.edrdg.org/pub/Nihongo/JMdict.gz
+          get kanjidic2.xml.gz https://www.edrdg.org/kanjidic/kanjidic2.xml.gz
+          # A broken or nearly empty file must not replace a good one.
+          test "$(zcat JMdict.gz | grep -c '^</entry>')" -gt 200000
+          test "$(zcat kanjidic2.xml.gz | grep -c '^</character>')" -gt 13000
+          cat > README.md <<'EOF'
+          # JMdict and KANJIDIC2
+
+          Unmodified copies of the files from https://www.edrdg.org/, updated monthly.
+
+          They are the property of the Electronic Dictionary Research and Development Group and
+          are used in conformance with the Group's licence: https://www.edrdg.org/edrdg/licence.html
+          EOF
+
+      - name: Publish to the edrdg branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd files
+          git init --quiet --initial-branch edrdg
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add .
+          git commit --quiet --message "EDRDG files of $(date --utc +%F)"
+          # One commit without history, so the repository does not grow every month.
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 --wrap=0)
+          git -c http.extraheader="Authorization: Basic $auth" push --quiet --force \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" edrdg
